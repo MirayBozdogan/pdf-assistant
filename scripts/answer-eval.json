@@ -1,0 +1,17 @@
+{
+  "description": "Answer-generation questions over scripts/retrieval-eval.json. `expect` lists accepted spellings of the key fact; an empty list means the answer is not in the document.",
+  "questions": [
+    { "text": "Yıllık izin talebi en az kaç gün önce yapılmalı?", "expect": ["on gün", "10 gün"] },
+    { "text": "Fazla mesai ücreti nasıl hesaplanır?", "expect": ["yüzde elli", "%50", "yüzde 50"] },
+    { "text": "Yıllık eğitim bütçesi ne kadar?", "expect": ["15.000", "15000", "on beş bin"] },
+    { "text": "Şifreler ne sıklıkla değiştirilmeli?", "expect": ["doksan gün", "90 gün"] },
+    { "text": "Evden haftada kaç gün çalışabilirim?", "expect": ["iki gün", "2 gün"] },
+    { "text": "Çalınan laptopu ne kadar sürede bildirmeliyim?", "expect": ["yirmi dört saat", "24 saat"] },
+    { "text": "Yurt içi seyahatte otel için gecelik üst sınır ne kadar?", "expect": ["3.000", "3000"] },
+    { "text": "Evlenen bir çalışana kaç gün izin verilir?", "expect": ["üç iş günü", "3 iş günü", "üç gün", "3 gün"] },
+    { "text": "Otopark ücreti ne kadar?", "expect": [] },
+    { "text": "Maaşlar ayın kaçında yatırılıyor?", "expect": [] },
+    { "text": "Özel sağlık sigortası hangi hastaneleri kapsıyor?", "expect": [] },
+    { "text": "Yemekhane menüsü nerede yayınlanıyor?", "expect": [] }
+  ]
+}

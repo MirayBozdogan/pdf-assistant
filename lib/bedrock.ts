@@ -1,10 +1,13 @@
 import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";
-import { ANSWER_SYSTEM_PROMPT, answerUserMessage, parseGroundedAnswer, AnswerFormatError, type AnswerRequest } from "./answers.ts";
+import { ANSWER_SYSTEM_PROMPT, answerUserMessage, parseGroundedAnswer, AnswerFormatError, type AnswerRequest, type GroundedAnswer } from "./answers.ts";
 
 export class AnswerConfigurationError extends Error {}
 export class AnswerProviderError extends Error {}
 
-export async function generateAnswer(input: AnswerRequest, signal?: AbortSignal) {
+export type ModelReply = { text: string; stopReason?: string; inputTokens: number; outputTokens: number };
+
+// One paid Converse call without validation; usage lets evaluations report token cost.
+export async function requestAnswer(input: AnswerRequest, signal?: AbortSignal): Promise<ModelReply> {
   const region = process.env.AWS_REGION;
   const modelId = process.env.BEDROCK_MODEL_ID;
   if (!region || !modelId) throw new AnswerConfigurationError("Bedrock region and model are not configured.");
@@ -18,13 +21,24 @@ export async function generateAnswer(input: AnswerRequest, signal?: AbortSignal)
       messages: [{ role: "user", content: [{ text: answerUserMessage(input) }] }],
       inferenceConfig: { maxTokens: 1200, temperature: 0 },
     }), { abortSignal: signal });
-
-    if (response.stopReason !== "end_turn") throw new AnswerProviderError("Incomplete or blocked answer.");
-    const text = (response.output?.message?.content ?? []).map((part) => part.text ?? "").join("");
-    return parseGroundedAnswer(text, input.passages);
+    return {
+      text: (response.output?.message?.content ?? []).map((part) => part.text ?? "").join(""),
+      stopReason: response.stopReason,
+      inputTokens: response.usage?.inputTokens ?? 0,
+      outputTokens: response.usage?.outputTokens ?? 0,
+    };
   } finally {
     client.destroy();
   }
+}
+
+export function validateReply(reply: ModelReply, input: AnswerRequest): GroundedAnswer {
+  if (reply.stopReason !== "end_turn") throw new AnswerProviderError("Incomplete or blocked answer.");
+  return parseGroundedAnswer(reply.text, input.passages);
+}
+
+export async function generateAnswer(input: AnswerRequest, signal?: AbortSignal) {
+  return validateReply(await requestAnswer(input, signal), input);
 }
 
 export function answerErrorResponse(error: unknown): { status: number; error: string } {

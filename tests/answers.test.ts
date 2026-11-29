@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AnswerFormatError, AnswerInputError, ANSWER_SYSTEM_PROMPT, answerUserMessage, parseAnswerRequest, parseGroundedAnswer } from "../lib/answers.ts";
-import { AnswerConfigurationError, answerErrorResponse, generateAnswer } from "../lib/bedrock.ts";
+import { AnswerConfigurationError, AnswerProviderError, answerErrorResponse, generateAnswer, validateReply } from "../lib/bedrock.ts";
 
 const passage = { id: "2:0", page: 2, text: "İadeler, ürün tesliminden itibaren on dört gün içinde yapılabilir." };
 const answer = { status: "answered", claims: [{ text: "İade süresi on dört gündür.", sourceId: "2:0", quote: "ürün tesliminden itibaren on dört gün içinde" }] };
@@ -71,4 +71,11 @@ test("provider errors never expose credentials or internal messages to clients",
   assert.equal(answerErrorResponse(new AnswerFormatError()).status, 502);
   const timeout = new Error(); timeout.name = "TimeoutError";
   assert.equal(answerErrorResponse(timeout).status, 504);
+});
+
+test("truncated or blocked model replies are rejected even when their text is valid", () => {
+  const reply = { text: JSON.stringify(answer), inputTokens: 10, outputTokens: 5 };
+  const input = { question: "İade süresi?", passages: [passage] };
+  assert.equal(validateReply({ ...reply, stopReason: "end_turn" }, input).claims[0].page, 2);
+  assert.throws(() => validateReply({ ...reply, stopReason: "max_tokens" }, input), AnswerProviderError);
 });
