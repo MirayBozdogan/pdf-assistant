@@ -2,21 +2,23 @@ import { readFile } from "node:fs/promises";
 import { embedTexts, disposeEmbeddingModel } from "../lib/embeddings.ts";
 import { chunkDocument } from "../lib/chunks.ts";
 import { rankChunks } from "../lib/retrieval.ts";
-import { requestAnswer, validateReply } from "../lib/bedrock.ts";
+import { answerProvider, answerTimeoutMs, requestAnswer, validateReply } from "../lib/answer-model.ts";
 
-// Paid evaluation: one Bedrock call per question, sequential, never retried. Requires --yes.
+// One model call per question, sequential, never retried. Bedrock calls are paid and require --yes.
 // USD per 1M tokens, eu-north-1 on-demand, AWS Price List API, checked 2026-11-29.
 const PRICES = {
   "eu.amazon.nova-2-lite-v1:0": { input: 0.363, output: 2.992 },
   "eu.amazon.nova-lite-v1:0": { input: 0.065, output: 0.26 },
 };
-const modelId = process.env.BEDROCK_MODEL_ID;
+const local = answerProvider() === "ollama";
+const modelId = local ? process.env.OLLAMA_MODEL : process.env.BEDROCK_MODEL_ID;
 const document = JSON.parse(await readFile(new URL("./retrieval-eval.json", import.meta.url), "utf8"));
 const { questions } = JSON.parse(await readFile(new URL("./answer-eval.json", import.meta.url), "utf8"));
-const price = PRICES[modelId];
+const price = local ? { input: 0, output: 0 } : PRICES[modelId];
 
-console.log(`Model: ${modelId ?? "(not set)"} in ${process.env.AWS_REGION ?? "(no region)"}; ${questions.length} paid calls.`);
-if (!process.argv.includes("--yes")) {
+if (local) console.log(`Model: ${modelId ?? "(not set)"} on local Ollama; ${questions.length} free calls.`);
+else console.log(`Model: ${modelId ?? "(not set)"} in ${process.env.AWS_REGION ?? "(no region)"}; ${questions.length} paid calls.`);
+if (!local && !process.argv.includes("--yes")) {
   console.log("Dry run. Re-run with --yes to call Bedrock (npm run eval:answers -- --yes).");
   process.exit(0);
 }
@@ -37,7 +39,7 @@ try {
     const started = Date.now();
     const row = { text: question.text, answerable, retrieved, inputTokens: 0, outputTokens: 0, outcome: "" };
     try {
-      const reply = await requestAnswer(input, AbortSignal.timeout(45_000));
+      const reply = await requestAnswer(input, AbortSignal.timeout(answerTimeoutMs()));
       Object.assign(row, { inputTokens: reply.inputTokens, outputTokens: reply.outputTokens });
       const answer = validateReply(reply, input);
       const said = normalize(answer.claims.map((claim) => claim.text).join(" "));

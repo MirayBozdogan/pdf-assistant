@@ -1,6 +1,6 @@
 # PDF Assistant
 
-A document assistant built with Next.js and TypeScript. Upload a PDF, search its contents by meaning, and generate answers with source quotes through Amazon Bedrock when configured.
+A document assistant built with Next.js and TypeScript. Upload a PDF, search its contents by meaning, and generate answers with source quotes through Amazon Bedrock or a free local model served by Ollama.
 
 ## Features
 
@@ -10,7 +10,7 @@ A document assistant built with Next.js and TypeScript. Upload a PDF, search its
 - Search Turkish and other supported languages using multilingual embeddings and cosine similarity.
 - Display up to three matching passages with links to their source pages.
 - Reuse document embeddings for subsequent searches in the same session.
-- Generate Turkish answers from retrieved excerpts with Amazon Bedrock's Converse API.
+- Generate Turkish answers from retrieved excerpts with Amazon Bedrock's Converse API, or with a local Ollama model at no cost.
 - Require each answer claim to reference a supplied excerpt and include a verifiable quote.
 - Show source page links and expandable supporting quotes.
 
@@ -26,6 +26,7 @@ Search results are original excerpts. Answer generation is a separate, explicit 
 | `Xenova/multilingual-e5-small` (q8) | Multilingual retrieval embeddings, 384 dimensions |
 | In-memory vector index | Passage retrieval using cosine similarity |
 | AWS SDK for JavaScript + Bedrock Converse | Grounded answer generation on the application server |
+| Ollama (optional) | Free local answer generation during development |
 
 ## Getting started
 
@@ -52,7 +53,18 @@ For a local session, a short-term key from the Bedrock console is another option
 
 Do not put credentials in client code, commit secrets, or prefix these settings with `NEXT_PUBLIC_`. No real credentials are included in the repository. AWS inference usage may incur charges.
 
-Search first, then click **Cevap oluştur**. This sends only the question and the retrieved excerpts to Bedrock, not the full PDF. Local search still works without Bedrock configuration; requesting an answer returns a clear unavailable message until configuration is complete.
+Search first, then click **Cevap oluştur**. This sends only the question and the retrieved excerpts to the selected answer model, not the full PDF. Local search still works without answer model configuration; requesting an answer returns a clear unavailable message until configuration is complete.
+
+### Free local answers with Ollama
+
+Answers can also be generated on your own computer at no cost. Install [Ollama](https://ollama.com), pull a small model that fits your memory, then set in `.env.local`:
+
+```
+ANSWER_PROVIDER=ollama
+OLLAMA_MODEL=<model you pulled>
+```
+
+Requests go to `http://127.0.0.1:11434` unless `OLLAMA_URL` is set; the question and excerpts do not leave the computer. The same system prompt and quote validation apply, so a weaker model is rejected rather than trusted. Small local models are slower and usually less accurate than Bedrock models, so the timeout is 120 seconds and local evaluation results do not describe the deployed model. `npm run eval:answers` runs without `--yes` for Ollama because no paid calls are made.
 
 ### Answer validation
 
@@ -102,7 +114,7 @@ lib/chunks.ts                Page-aware overlapping passages
 lib/embeddings.ts            Local multilingual embedding inference
 lib/model-cache.ts           Exact-byte model asset cache for Node.js
 lib/answers.ts               Grounding instructions, request and source validation
-lib/bedrock.ts               Server-side Bedrock Converse integration
+lib/answer-model.ts          Server-side Bedrock and Ollama answer calls
 lib/retrieval.ts             Cosine ranking and duplicate suppression
 tests/retrieval.test.ts      Chunking and retrieval tests
 scripts/                    Worker setup and retrieval evaluation

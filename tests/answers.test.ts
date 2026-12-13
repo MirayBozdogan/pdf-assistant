@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AnswerFormatError, AnswerInputError, ANSWER_SYSTEM_PROMPT, answerUserMessage, parseAnswerRequest, parseGroundedAnswer } from "../lib/answers.ts";
-import { AnswerConfigurationError, AnswerProviderError, answerErrorResponse, generateAnswer, validateReply } from "../lib/bedrock.ts";
+import { AnswerConfigurationError, AnswerProviderError, answerErrorResponse, generateAnswer, validateReply } from "../lib/answer-model.ts";
 
 const passage = { id: "2:0", page: 2, text: "İadeler, ürün tesliminden itibaren on dört gün içinde yapılabilir." };
 const answer = { status: "answered", claims: [{ text: "İade süresi on dört gündür.", sourceId: "2:0", quote: "ürün tesliminden itibaren on dört gün içinde" }] };
@@ -78,4 +78,74 @@ test("truncated or blocked model replies are rejected even when their text is va
   const input = { question: "İade süresi?", passages: [passage] };
   assert.equal(validateReply({ ...reply, stopReason: "end_turn" }, input).claims[0].page, 2);
   assert.throws(() => validateReply({ ...reply, stopReason: "max_tokens" }, input), AnswerProviderError);
+});
+
+// Runs fn with temporary environment values (undefined removes a key) and a fake fetch.
+async function withEnv(values: Record<string, string | undefined>, fakeFetch: typeof fetch, fn: () => Promise<void>) {
+  const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+  const realFetch = globalThis.fetch;
+  for (const [key, value] of Object.entries(values)) value === undefined ? delete process.env[key] : process.env[key] = value;
+  globalThis.fetch = fakeFetch;
+  try { await fn(); } finally {
+    globalThis.fetch = realFetch;
+    for (const [key, value] of Object.entries(saved)) value === undefined ? delete process.env[key] : process.env[key] = value;
+  }
+}
+
+const noFetch = (async () => { throw new Error("fetch must not be called"); }) as typeof fetch;
+const ollamaEnv = { ANSWER_PROVIDER: "ollama", OLLAMA_MODEL: "test-model", OLLAMA_URL: undefined };
+
+test("local Ollama answers go to localhost with the same prompt and pass the same quote checks", async () => {
+  let sent: { url: string; body: any } | undefined;
+  const fakeFetch = (async (url: URL, init: RequestInit) => {
+    sent = { url: String(url), body: JSON.parse(String(init.body)) };
+    return Response.json({ message: { content: JSON.stringify(answer) }, done_reason: "stop", prompt_eval_count: 40, eval_count: 12 });
+  }) as unknown as typeof fetch;
+  await withEnv(ollamaEnv, fakeFetch, async () => {
+    const result = await generateAnswer({ question: "İade süresi?", passages: [passage] });
+    assert.equal(result.claims[0].page, 2);
+  });
+  assert.equal(sent?.url, "http://127.0.0.1:11434/api/chat");
+  assert.equal(sent?.body.model, "test-model");
+  assert.equal(sent?.body.stream, false);
+  assert.equal(sent?.body.options.temperature, 0);
+  assert.equal(sent?.body.messages[0].content, ANSWER_SYSTEM_PROMPT);
+});
+
+test("truncated or fabricated local answers are rejected like Bedrock answers", async () => {
+  const reply = (content: string, done_reason: string) =>
+    (async () => Response.json({ message: { content }, done_reason })) as unknown as typeof fetch;
+  const input = { question: "İade süresi?", passages: [passage] };
+  await withEnv(ollamaEnv, reply(JSON.stringify(answer), "length"), async () => {
+    await assert.rejects(generateAnswer(input), AnswerProviderError);
+  });
+  const fake = { ...answer, claims: [{ ...answer.claims[0], quote: "İade süresi bir yıldır." }] };
+  await withEnv(ollamaEnv, reply(JSON.stringify(fake), "stop"), async () => {
+    await assert.rejects(generateAnswer(input), AnswerFormatError);
+  });
+});
+
+test("missing Ollama model or unknown provider fails before any request", async () => {
+  const input = { question: "İade süresi?", passages: [passage] };
+  await withEnv({ ...ollamaEnv, OLLAMA_MODEL: undefined }, noFetch, async () => {
+    await assert.rejects(generateAnswer(input), AnswerConfigurationError);
+  });
+  await withEnv({ ANSWER_PROVIDER: "openai" }, noFetch, async () => {
+    await assert.rejects(generateAnswer(input), AnswerConfigurationError);
+  });
+});
+
+test("Ollama HTTP errors and a stopped Ollama server do not leak details to clients", async () => {
+  const notFound = (async () => new Response("model 'test-model' not found", { status: 404 })) as unknown as typeof fetch;
+  await withEnv(ollamaEnv, notFound, async () => {
+    const error = await generateAnswer({ question: "İade süresi?", passages: [passage] }).catch((e) => e);
+    const result = answerErrorResponse(error);
+    assert.equal(result.status, 503);
+    assert.ok(!result.error.includes("test-model"));
+  });
+  const refused = (async () => { throw new TypeError("fetch failed"); }) as unknown as typeof fetch;
+  await withEnv(ollamaEnv, refused, async () => {
+    const error = await generateAnswer({ question: "İade süresi?", passages: [passage] }).catch((e) => e);
+    assert.equal(answerErrorResponse(error).status, 503);
+  });
 });
